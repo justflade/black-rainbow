@@ -1,111 +1,83 @@
-from typing import Union, Optional, Tuple, Any
+"""Immutable ANSI text styles; terminal capabilities are handled by Terminal."""
 
-_RESET = "\033[0m"
-BOLD = "\033[1m"
-DIM = "\033[2m"
-ITALIC = "\033[3m"
-UNDERLINE = "\033[4m"
-BLINK = "\033[5m"
-REVERSE = "\033[7m"
-STRIKETHROUGH = "\033[9m"
+from __future__ import annotations
 
-_COLOR_NAMES = {
-    "black": 30,
-    "red": 31,
-    "green": 32,
-    "yellow": 33,
-    "blue": 34,
-    "magenta": 35,
-    "cyan": 36,
-    "white": 37,
-}
+from dataclasses import dataclass
+import re
 
-_BG_COLOR_NAMES = {name: code + 10 for name, code in _COLOR_NAMES.items()}
+Color = str | int | tuple[int, int, int]
+RESET = "\033[0m"
+BOLD, DIM, ITALIC = "\033[1m", "\033[2m", "\033[3m"
+UNDERLINE, BLINK, REVERSE, STRIKETHROUGH = "\033[4m", "\033[5m", "\033[7m", "\033[9m"
+_COLORS = dict(zip(("black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"), range(30, 38)))
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
 
 
-def _ansi(code: Union[int, str]) -> str:
-    return f"\033[{code}m"
+def strip_ansi(text: str) -> str:
+    """Remove CSI/OSC terminal sequences, for plain output and assertions."""
+    return _ANSI.sub("", text)
 
 
+def _color_code(color: Color, background: bool) -> str:
+    """Validate a named, indexed or RGB color and produce its SGR sequence."""
+    mode = 48 if background else 38
+    if isinstance(color, str):
+        name = color.lower()
+        bright = name.startswith("bright_")
+        name = name.removeprefix("bright_")
+        if name not in _COLORS:
+            raise ValueError(f"Unknown color: {color!r}")
+        return f"\033[{_COLORS[name] + (60 if bright else 0) + (10 if background else 0)}m"
+    if type(color) is int:
+        if not 0 <= color <= 255:
+            raise ValueError("Color index must be between 0 and 255.")
+        return f"\033[{mode};5;{color}m"
+    if isinstance(color, tuple) and len(color) == 3:
+        if not all(type(channel) is int and 0 <= channel <= 255 for channel in color):
+            raise ValueError("RGB channels must be integers between 0 and 255.")
+        return f"\033[{mode};2;{color[0]};{color[1]};{color[2]}m"
+    raise TypeError("Color must be a name, an integer index or an RGB tuple.")
+
+
+@dataclass(frozen=True)
 class Style:
-    """
-    Text styling with ANSI support.
+    """A reusable, immutable text style.
 
-    Examples:
-        red = Style(fg="red")
-        bold_red = Style(fg="red", bold=True)
-        custom = Style(fg=(255, 100, 50))  # RGB
-        bg_yellow = Style(bg="yellow")
+    Colors accept names (including ``bright_red``), indices 0..255 or RGB
+    tuples. Applying a style returns ANSI text; Terminal removes color when
+    appropriate. Nested styles restore the outer style after an inner reset.
 
-    Usage:
-        print(red("Error!"))
-        menu_item = MenuItem(bold_red("Important"), ...)
+    Example::
+
+        warning = Style(fg="yellow", bold=True)
+        message = warning("Check your settings")
     """
 
-    def __init__(
-        self,
-        fg: Optional[Union[str, int, Tuple[int, int, int]]] = None,
-        bg: Optional[Union[str, int, Tuple[int, int, int]]] = None,
-        bold: bool = False,
-        dim: bool = False,
-        italic: bool = False,
-        underline: bool = False,
-        blink: bool = False,
-        reverse: bool = False,
-        strikethrough: bool = False,
-    ):
-        self._parts = []
+    fg: Color | None = None
+    bg: Color | None = None
+    bold: bool = False
+    dim: bool = False
+    italic: bool = False
+    underline: bool = False
+    blink: bool = False
+    reverse: bool = False
+    strikethrough: bool = False
 
-        if bold:
-            self._parts.append(BOLD)
-        if dim:
-            self._parts.append(DIM)
-        if italic:
-            self._parts.append(ITALIC)
-        if underline:
-            self._parts.append(UNDERLINE)
-        if blink:
-            self._parts.append(BLINK)
-        if reverse:
-            self._parts.append(REVERSE)
-        if strikethrough:
-            self._parts.append(STRIKETHROUGH)
-
-        if fg is not None:
-            self._parts.append(self._resolve_color(fg, is_bg=False))
-        if bg is not None:
-            self._parts.append(self._resolve_color(bg, is_bg=True))
-
-    def _resolve_color(
-        self, color: Union[str, int, Tuple[int, int, int]], is_bg: bool = False
-    ) -> str:
-        if isinstance(color, tuple) and len(color) == 3:
-            r, g, b = color
-            if not (0 <= r <= 255 and 0 <= g <= 255 and 0 <= b <= 255):
-                raise ValueError("RGB values must be in range 0–255")
-            mode = 48 if is_bg else 38
-            return f"\033[{mode};2;{r};{g};{b}m"
-        elif isinstance(color, int):
-            if not (0 <= color <= 255):
-                raise ValueError("256-color index must be in range 0–255")
-            mode = 48 if is_bg else 38
-            return f"\033[{mode};5;{color}m"
-        elif isinstance(color, str):
-            color = color.lower()
-            mapping = _BG_COLOR_NAMES if is_bg else _COLOR_NAMES
-            if color in mapping:
-                return _ansi(mapping[color])
-            else:
-                raise ValueError(f"Unknown color name: {color}")
-        else:
-            raise TypeError("Color must be str, int, or (r, g, b) tuple")
+    def __post_init__(self) -> None:
+        # Validate at construction, rather than midway through a render.
+        if self.fg is not None:
+            _color_code(self.fg, False)
+        if self.bg is not None:
+            _color_code(self.bg, True)
 
     def __call__(self, text: str) -> str:
-        """Apply the style to the provided text."""
-        if not self._parts:
-            return text
-        start = "".join(self._parts)
-        return f"{start}{text}{_RESET}"
-
-    def __repr__(self) -> str:
-        return f"<Style parts={len(self._parts)}>"
+        """Style text without mutating either this style or the original text."""
+        flags = ((self.bold, BOLD), (self.dim, DIM), (self.italic, ITALIC),
+                 (self.underline, UNDERLINE), (self.blink, BLINK),
+                 (self.reverse, REVERSE), (self.strikethrough, STRIKETHROUGH))
+        start = "".join(code for enabled, code in flags if enabled)
+        if self.fg is not None:
+            start += _color_code(self.fg, False)
+        if self.bg is not None:
+            start += _color_code(self.bg, True)
+        return f"{start}{text.replace(RESET, RESET + start)}{RESET}" if start else text
