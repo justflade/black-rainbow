@@ -34,6 +34,15 @@ class KeyReaderTests(unittest.TestCase):
             self.assertEqual(reader.read(0.1), "esc")
             self.assertEqual(read.call_args.args, (reader.escape_delay,))
 
+    def test_nonfinite_timeouts_are_rejected_before_reading(self):
+        for invalid in (float("nan"), float("inf"), float("-inf")):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "escape_delay must be finite"):
+                    KeyReader(io.StringIO(), escape_delay=invalid)
+                reader = KeyReader(io.StringIO())
+                with self.assertRaisesRegex(ValueError, "timeout must be finite"):
+                    reader.read(invalid)
+
     def test_malformed_sequence_and_eof_do_not_hang(self):
         for sequence, expected in (("\x1b", "esc"), ("\x1b[123", "unknown"),
                                    ("\x1b[" + "1" * 100, "unknown")):
@@ -142,6 +151,15 @@ class TerminalTests(unittest.TestCase):
             self.assertFalse(terminal.ansi)
             self.assertTrue(terminal.draw(Style(fg="red")("hello")))
             self.assertFalse(terminal.draw("hello"))
+        self.assertEqual(output.getvalue(), "hello\n")
+
+    def test_frame_can_be_retried_after_output_error(self):
+        output = io.StringIO()
+        with Terminal(io.StringIO(), output) as terminal:
+            with patch.object(terminal, "_write", side_effect=OSError("output unavailable")):
+                with self.assertRaises(OSError):
+                    terminal.draw("hello")
+            self.assertTrue(terminal.draw("hello"))
         self.assertEqual(output.getvalue(), "hello\n")
 
     def test_cursor_and_alternate_screen_restored_after_error(self):

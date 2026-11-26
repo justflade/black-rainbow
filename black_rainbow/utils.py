@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections import deque
 import codecs
+import math
 import os
 import sys
 import time
@@ -75,8 +76,8 @@ class KeyReader:
     """
 
     def __init__(self, stream: TextIO | None = None, *, escape_delay: float = 0.035) -> None:
-        if escape_delay <= 0:
-            raise ValueError("escape_delay must be positive.")
+        if not math.isfinite(escape_delay) or escape_delay <= 0:
+            raise ValueError("escape_delay must be finite and positive.")
         self.stream = stream if stream is not None else sys.stdin
         self.escape_delay = escape_delay
         self._pending: deque[str] = deque()
@@ -156,8 +157,8 @@ class KeyReader:
         Ctrl+C is returned as a key when available; the OS may instead raise
         KeyboardInterrupt, which applications should also handle.
         """
-        if timeout is not None and timeout < 0:
-            raise ValueError("timeout cannot be negative.")
+        if timeout is not None and (not math.isfinite(timeout) or timeout < 0):
+            raise ValueError("timeout must be finite and nonnegative, or None.")
         char = self._read_char(timeout)
         if char is None:
             return None

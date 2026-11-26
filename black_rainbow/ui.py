@@ -205,16 +205,16 @@ class Menu(Component):
     def _selection(self, registry: StateRegistry) -> tuple[dict[str, Any], int | None]:
         state = self.state(registry)
         enabled = [i for i, item in enumerate(self.choices) if item.enabled]
+        if not enabled:
+            return state, None
         selected = state.get("selected", self.initial_index)
         selected_key = state.get("selected_key")
         if selected_key is not None:
             selected = next((i for i in enabled if self.choices[i].key == selected_key), selected)
-        if not enabled:
-            selected = None
-        elif selected not in enabled:
+        if selected not in enabled:
             selected = min(enabled, key=lambda i: abs(i - (selected or 0)))
         state["selected"] = selected
-        state["selected_key"] = self.choices[selected].key if selected is not None else None
+        state["selected_key"] = self.choices[selected].key
         return state, selected
 
     def render(self, state_registry: StateRegistry) -> str:

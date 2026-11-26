@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+from inspect import isawaitable, iscoroutinefunction
 from typing import Any, Callable
 
 from .bindings import Binding
@@ -49,8 +50,10 @@ class Input(Component):
             raise ValueError("max_length must be a positive integer.")
         if type(width) is not int or width < 3:
             raise ValueError("width must be an integer of at least 3.")
-        initial = bind.value if bind is not None else value or ""
-        if not isinstance(initial, str) or any(not char.isprintable() for char in initial):
+        if validate is not None and (not callable(validate) or iscoroutinefunction(validate)):
+            raise TypeError("Input validator must be a synchronous callable.")
+        initial = bind.value if bind is not None else ("" if value is None else value)
+        if not isinstance(initial, str) or (initial and not initial.isprintable()):
             raise ValueError("Input text must be a printable single-line string.")
         if len(initial) > max_length:
             raise ValueError("Initial text exceeds max_length.")
@@ -66,9 +69,9 @@ class Input(Component):
         state.setdefault("cursor", len(state["text"]))
         state.setdefault("anchor", None)
         state.setdefault("error", "")
-        if self.binding is not None and self.binding.value != state["text"]:
-            value = self.binding.value
-            if not isinstance(value, str) or len(value) > self.max_length or not value.isprintable() and value:
+        value = self.binding.value if self.binding is not None else state["text"]
+        if value != state["text"]:
+            if not isinstance(value, str) or len(value) > self.max_length or (value and not value.isprintable()):
                 raise ValueError("Bound input text must fit max_length and be printable.")
             state.update(text=value, cursor=min(state["cursor"], len(value)), anchor=None, error="")
         return state
@@ -85,7 +88,11 @@ class Input(Component):
         """
         state = self._editor(state_registry)
         text, cursor = state["text"], state["cursor"]
-        if focused:
+        if focused and not text:
+            content = "|"
+            if self.placeholder:
+                content += Style(dim=True)(self.placeholder[:self.width - 1])
+        elif focused:
             anchor = state["anchor"]
             low, high = sorted((cursor, anchor)) if anchor is not None else (cursor, cursor)
             start = max(0, cursor - self.width + 2)
@@ -119,10 +126,16 @@ class Input(Component):
         if key == "esc":
             return InputResult(consumed=self.on_cancel is not None, action=self.on_cancel)
         if key == "enter":
-            error = "This field is required." if self.required and not text.strip() else ""
-            if not error and self.validate is not None:
-                error = self.validate(text) or ""
-            state["error"] = error
+            error = None
+            if self.required and not text.strip():
+                error = "This field is required."
+            elif self.validate is not None:
+                error = self.validate(text)
+                if isawaitable(error) and hasattr(error, "close"):
+                    error.close()
+                if error is not None and not isinstance(error, str):
+                    raise TypeError("Input validator must return an error string or None.")
+            state["error"] = error or ""
             return InputResult(consumed=True, changed=True,
                                action=partial(self.on_submit, text) if not error and self.on_submit else None)
         if key == "ctrl+a":
@@ -182,7 +195,7 @@ class Search(Input):
 
     def __init__(self, value: str | None = None, **options: Any) -> None:
         options.setdefault("label", "Search")
-        options.setdefault("placeholder", "press / to search")
+        options.setdefault("placeholder", "type to search")
         options.setdefault("max_length", 64)
         super().__init__(value, **options)
 

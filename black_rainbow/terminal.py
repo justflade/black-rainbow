@@ -121,8 +121,8 @@ class Terminal:
         size = self.size
         if not force and frame == self._last_frame and size == self._last_size:
             return False
-        self._last_frame, self._last_size = frame, size
         self._write("\033[H\033[J" + frame if self.ansi else frame + "\n")
+        self._last_frame, self._last_size = frame, size
         return True
 
     def read_key(self, timeout: float | None = None) -> str | None:

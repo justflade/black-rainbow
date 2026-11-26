@@ -1,0 +1,4 @@
+include main.py
+include examples/hello.py
+include docs/*.md
+include tests/__init__.py

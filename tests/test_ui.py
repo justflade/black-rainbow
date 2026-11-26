@@ -1,8 +1,9 @@
 """Menu state reconciliation and customization regression tests."""
 
+from inspect import CORO_CLOSED, getcoroutinestate
 import unittest
 
-from black_rainbow import BlackRainbow, Menu, MenuItem, Page, Style, strip_ansi
+from black_rainbow import BlackRainbow, Input, Menu, MenuItem, Page, Style, strip_ansi
 
 
 class MenuTests(unittest.TestCase):
@@ -29,6 +30,22 @@ class MenuTests(unittest.TestCase):
         choices.reverse()
         app.refresh()
         self.assertTrue(strip_ansi(app.render()).startswith("-> B"))
+
+    def test_selection_survives_a_temporarily_unavailable_menu(self):
+        for temporary in ([], [MenuItem("B", key="b", enabled=False)]):
+            with self.subTest(temporary=temporary):
+                app = BlackRainbow()
+                original = [MenuItem("A", key="a"), MenuItem("B", key="b")]
+                choices = original.copy()
+                app.page("/")(lambda: Page(Menu(choices, key="list")))
+                app.dispatch("end")
+                choices[:] = temporary
+                app.refresh()
+                self.assertIsNone(app.focused)
+                app.render()
+                choices[:] = [MenuItem("New", key="new"), *original]
+                app.refresh()
+                self.assertIn("-> B", strip_ansi(app.render()))
 
     def test_disabled_selected_item_moves_to_enabled_neighbor(self):
         app = BlackRainbow()
@@ -90,6 +107,32 @@ class MenuTests(unittest.TestCase):
             Menu([MenuItem("A", key="same"), MenuItem("B", key="same")])
         with self.assertRaises(TypeError):
             Menu(["not an item"])
+
+
+class InputTests(unittest.TestCase):
+    def test_empty_field_shows_placeholder_and_caret_within_width(self):
+        field = Input(placeholder="Enter a title", width=6)
+        registry = {}
+        self.assertEqual(strip_ansi(field.paint(registry, focused=True)), "[|Enter]")
+        field.on_key("A", registry)
+        self.assertEqual(strip_ansi(field.paint(registry, focused=True)), "[A|]")
+
+    def test_falsy_nonstring_initial_values_are_rejected(self):
+        for value in (0, False, []):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "printable single-line"):
+                Input(value)
+
+    def test_invalid_validator_is_rejected_without_leaking_coroutine(self):
+        async def validate(text):
+            return None
+
+        with self.assertRaisesRegex(TypeError, "synchronous callable"):
+            Input(validate=validate)
+        result = validate("title")
+        field = Input("title", validate=lambda _: result)
+        with self.assertRaisesRegex(TypeError, "error string or None"):
+            field.on_key("enter", {})
+        self.assertEqual(getcoroutinestate(result), CORO_CLOSED)
 
 
 if __name__ == "__main__":
