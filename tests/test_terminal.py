@@ -108,6 +108,7 @@ class KeyReaderTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Requires a real POSIX PTY")
     def test_real_posix_pty_unicode_escape_and_restore(self):
         import pty
+        import select
         import termios
 
         master, slave = pty.openpty()
@@ -121,6 +122,13 @@ class KeyReaderTests(unittest.TestCase):
                     self.assertEqual(reader.read(0.1), "up")
                     os.write(master, b"\x1b")
                     self.assertEqual(reader.read(0.1), "esc")
+                # macOS clears its transient PENDIN flag when input resumes.
+                # Verify the restored line buffering before comparing settings.
+                os.write(master, b"x")
+                self.assertFalse(select.select([slave], [], [], 0.05)[0])
+                os.write(master, b"\n")
+                self.assertEqual(select.select([slave], [], [], 0.5)[0], [slave])
+                self.assertEqual(os.read(slave, 2), b"x\n")
                 self.assertEqual(termios.tcgetattr(slave), original)
         finally:
             os.close(master)
